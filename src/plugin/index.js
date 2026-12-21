@@ -12,7 +12,6 @@ import { getDataRoot } from '../gateway/config/paths.js';
 import { readConfig } from '../gateway/config/config.js';
 import { defaultLogger, describeFailure } from '../gateway/logger.js';
 import { DEFAULT_PROVIDER_ID, createModelTimAdapter } from './adapter/adapter.js';
-import { ensureHostExport } from './host-patch.js';
 import { startContextWindowProbe } from './context/window.js';
 import { TEAM_ROUTE_PREFIX, disposeGatewayRoutes, registerGatewayRoutes } from './web-routes.js';
 import { buildBaselinePayload, injectBaselineIntoHtml } from './index-injection.js';
@@ -241,21 +240,8 @@ export async function apply(ctx, options = {}) {
     return undefined;
   }
 
-  // 宿主能力自愈（docs/15 §二点五）：forward 需要宿主包导出 resolveProfiles。
-  // 失败只 warn（不抛），forward 会自动降级 rewrite；还原动作挂在与 adapter 注册同一个 effect 生命周期上。
-  // 测试进程里跳过：门禁跑 `node --test` 时不该去改宿主 bundle（那会让"跑测试"带副作用）。
-  // 需要覆盖这段逻辑的用例直接调 ensureHostExport（自己注入假 bundle），不经过这里。
-  const hostPatch = options.disableHostPatch === true || process.env.NODE_TEST_CONTEXT
-    ? { patched: false, restore: async () => {} }
-    : await ensureHostExport({ logger });
-  if (typeof ctx?.effect === 'function') {
-    ctx.effect(function registerHostPatchCleanup() {
-      return function restoreHostPatch() {
-        // 清理函数不能 await：插件卸载路径上没人等它，失败也已在自己的 warn 里记过了
-        void hostPatch.restore();
-      };
-    }, 'dsh-model-team: host export patch');
-  }
+  // apply 阶段不再自动补宿主 llm 导出：不同 DSH 版本的宿主包结构不一致，
+  // 运行时改宿主 bundle 会随版本漂移。forward 若拿不到 resolveProfiles，按既有降级路径走 rewrite。
 
   const ModelTimAdapter = createModelTimAdapter({
     BaseAdapter,
